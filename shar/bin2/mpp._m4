@@ -1,0 +1,394 @@
+#!/usr/bin/env bash
+set -ue
+# TBD: show size in MB in prompt output (only if file)
+#   scan() -- to hop through and sample a selection
+
+# -------------------------------------------------------------------- 
+# Synopsis: Starts a commandline/readline "shell" to control winamp
+# through winamp's clamp.exe (winapp mp3 player). (cygwin only)
+# -------------------------------------------------------------------- 
+# Usage:
+#   TIMESPEC examples
+#     30s
+#     29                         defaults to minutes
+#     29m
+#     4:41
+#   "mpp shell" commands
+#     MEDIASPEC [offset]        starts playing it at offset (there is a default offset)
+#                               MEDIASPEC is either the URL or cygwin filesystem pathname
+#     c                         clamp /PLAYPAUSE
+#     r                         reloads, then resumes play where left off
+#     TIMESPEC                  skip to that TIMESPEC
+#     (+|-)TIMESPEC             + advance or - rewind per TIMESPEC and play
+#     h                         history
+#     q                         quit
+#     d                         delete current file                      
+#     m                         file mod time
+#     s                         stop ( file lock released, rewind to start )
+#     b                         stop, then play from beginning
+#     ANYTHING-ELSE             eval'd by bash (be careful)
+#
+# -------------------------------------------------------------------- 
+# shell command
+#   ex
+#     http://aud1.kpfa.org/data/20120124-Tue1200.mp3 +7
+#       # starts in at 7 min
+#
+# ====================================================================
+# File: HISTFILE=~/.${ourname}_history
+# ====================================================================
+
+# supported by/tested under: bash 4.x (makes use of extended regex, using =~ )
+
+# ----------------------------------------------------------------------------
+# $Source: /usr/local/7Rq/package/cur/file-2011.05.22/shar/bin2/RCS/mpp._m4,v $
+# $Date: 2011/10/30 22:29:21 $    $Revision: 1.41 $
+# ----------------------------------------------------------------------------
+
+# ====================================================================
+# Copyright (c) 2011 Tom Rodman <Rodman.T.S@gmail.com>
+# --------------------------------------------------------------------
+
+# -- Software License --
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+# ---
+
+_SH_MIN_OURVARS
+
+mpp_def_offset=120s
+  # where 'play_at_time' starts playing by default
+
+_clamp()
+{
+  local out retval
+
+  out=$(clamp "$@") || retval=$?
+
+  echo -n "${out%$'\r'}"
+  return ${retval:-0}
+}
+
+t2ms()
+{
+  # time to millisec
+  # 3:32 # 3min 32 sec
+  # 2m   # 2min
+  # 2mS # 2 millsec
+  # 2   # 2 min
+
+  local min sec mS oIFS time_in
+  time_in=${1:-}
+
+  [[ -n ${debug:-} ]] && echo $FUNCNAME: time_in: [$time_in]  >&2  || :
+
+  case $time_in in
+    +*)
+      sign=1
+      time_in=${1#+}
+    ;;
+    -*)
+      sign=-1
+      time_in=${1#-}
+    ;;
+    *)
+      sign=1
+      time_in=$1
+    ;;
+  esac
+
+  case $time_in in
+    *:*)
+      oIFS=$IFS
+      IFS=:
+      set $time_in
+      min=$1
+      sec=${2#0}
+        # delete leading zero
+      IFS=$oIFS
+
+      mS=$[$min * 60 * 1000 + $sec *1000]
+    ;;
+    [0-9]|[0-9]*[0-9])
+      mS=$[${time_in%m*} * 60 * 1000]
+      # default to min
+    ;;
+    *m)
+      mS=$[${time_in%m*} * 60 * 1000]
+    ;;
+    *s)
+      mS=$[${time_in%s*} * 1000]
+    ;;
+    *mS)
+      mS=${time_in%mS}
+    ;;
+    *)
+      echo $FUNCNAME: what do I do with \[$time_in]\? >&2
+      return 1
+    ;;
+  esac
+
+  echo $[ $sign * $mS ]
+
+  [[ -n ${debug:-} ]] && echo $FUNCNAME returning \[$[ $sign * $mS ]] >&2 || :
+}
+
+_rm()
+{
+  local cur_win_pathname=$(_clamp /pathname)
+
+  local cur_file=$(cygpath -au "$cur_win_pathname")
+
+  _clamp /stop
+  _clamp /clear
+  rm -f "$cur_file"
+}
+d() { _rm ; }
+
+_ls()
+{
+  local cur_win_pathname=$(_clamp /pathname)
+
+  local cur_file=$(cygpath -au "$cur_win_pathname")
+
+  ls -log "$cur_file"
+}
+m() { _ls ; }
+
+h() { history "$@"; }
+
+load()
+{
+  # $1 is file or URL to load
+  # load new media, no time offset
+  getpos
+  showpos
+    # show last position before switching
+
+  echo
+  if [[ -n "${1:-}" ]]; then
+
+    [[ $1 =~ ^www. ]] && set -- http://$1
+
+    [[ $1 =~ ^http[s]?:// ]] \
+      && ishttp=y \
+      || ishttp=""
+
+    if [[ -z $ishttp ]];then
+      # file
+      if [[ -s "$1" ]]; then
+        _clamp /stop
+        _clamp /loadnew "$(cygpath -aw "$1")"
+      elif [[ ! -e "$1" ]];then
+        echo $ourname:$FUNCNAME: \["$1"] not found >&2
+        return 1
+      else
+        {
+        echo $ourname:$FUNCNAME: \["$1"] empty 
+        ls -log "$1"
+        (set -x; rm -f "$1")
+        } >&2
+        return 1
+      fi
+    else
+      # http
+      _clamp /stop
+      _clamp /loadnew "$1"
+    fi
+
+  else
+    echo $ourname:$FUNCNAME: 1 arg required >&2
+    return 1
+  fi
+}
+L() { last_load=("$@"); load "$@"; }
+l() { L "$@" &&  p || true; }
+
+c() { _clamp /PLAYPAUSE; }
+
+b() { _clamp /stop; _clamp /wav mute off; _clamp /play; }
+# play from beginning
+
+play_at_time()
+{
+  local time=${1:-${mpp_def_offset}}
+  [[ $time =~ ^[0-9]+$ ]] && 
+    time=${time}m
+    # default integers to min
+
+  local ms=$(t2ms "$time")
+
+  (
+  [[ -n ${debug:-} ]] &&  set -x || :
+
+  _clamp /stop;_clamp /wav mute on;_clamp /play; 
+
+  if [[ -n $ishttp ]]; then
+    sleep 4 
+    # TBD when is this not enough, how to detect
+  fi
+  )
+
+  (
+  [[ -n ${debug:-} ]] &&  { set -x; : jump arg: \[$ms];} || :
+  (( $ms > 0 )) && _clamp /jump $ms
+  _clamp /wav mute off
+  )
+
+  local state=$(_clamp /state)
+  if [[ $state = STOPPED ]]; then
+    {
+    echo $ourname:$FUNCNAME:ERROR: \[clamp /jump] failed 
+    echo "  wild guess: exit winamp, run \[ipconfig /flushdns], retry" 
+    } >&2
+    return 1
+  fi
+}
+p() { play_at_time "$@"; }
+
+s() { _clamp /stop; }
+q() { history -w; exit 0; }
+
+HISTFILE=~/.${ourname}_history
+
+test -s "$HISTFILE" && history -r $HISTFILE
+
+# -------------------------------------------------------------------- 
+# snip from clamp help
+# -------------------------------------------------------------------- 
+  # Infos
+  # -----
+  # /POS .............. Displays current position in file / Total Length
+  # /POSITION ......... Displays current position in file
+  # /TITLE ............ Displays current track title
+  # /PATHNAME ......... Pathname of current track's file
+  # /STATE ............ Displays current state (PLAYING;PAUSED;STOPPED;NOT RUNNING)
+  # /STATUS ........... Synonym for STATE
+  # /VER .............. Displays WinAmp version
+  # /TRACKINFO <info> . Displays track information (<info> among: LENGTH, POS, BITRATE, SAMPLERATE, CHANNELS)
+  # /PLINFO <info> .... Displays playlist information (<info> among: LENGTH, POS)
+
+resume()
+{
+  [[ -z $media_pathnm ]] \
+    && { echo oops media_pathnm empty; return 1; } \
+    || :
+
+  (
+  [[ -n ${debug:-} ]] && set -x || :
+  play_at_time $cur_hhmm
+  )
+}
+r() { resume || : ; }
+
+getpos()
+{
+  set $(_clamp /POS)
+  cur_hhmm=$1 len_hhmm=$3
+}
+
+showpos()
+{
+  [[ -n $media_pathnm ]] && \
+    {
+    echo \# pn: \[${media_pathnm}]
+    echo \# \[$cur_hhmm/$len_hhmm]
+    } || :
+}
+
+get_info()
+{
+  state=$(_clamp /state)
+
+  getpos
+
+  media_pathnm=$(_clamp /PATHNAME)
+  bn=${media_pathnm##*\\}
+
+  title=$(_clamp /TITLE)
+}
+
+## the shell
+while :
+do
+
+  get_info
+
+  echo \# $PWD
+  echo \# pn: \[${media_pathnm}]
+  echo \# title: \[${title}]
+  echo \# \[${state}] \[$cur_hhmm/$len_hhmm] "  $bn"
+
+  if [[ $media_pathnm =~ ^http[s]?:// ]] ;then
+    ishttp=y
+  else
+    ishttp=
+  fi
+
+  read -r -e -p "$ourname > " ans
+
+  getpos
+
+  if [[ -n "$ans" ]]; then
+    history -s -- "$ans"
+    history -w
+
+    # support multiple ";" delimited commands
+    oIFS=$IFS
+    IFS=\;
+    set -- $ans
+      # better than 'set - $ans' when $ans is undefined
+    IFS=$oIFS
+
+    for ans in "$@"; do
+
+      if [[ $ans =~ ^[+-][0-9]+[sm]?$ ]];then
+        # plus or minus offset in sec or min (default is min)
+        set - $ans
+        (
+        [[ -n ${debug:-} ]] &&  set -x || :
+        offset=$1
+        offset_mS=$(t2ms $offset)
+        cur_mS=$(t2ms $cur_hhmm)
+        : $offset $offset_mS $cur_mS
+        p $[$cur_mS + $offset_mS]mS
+        )
+      elif [[ $ans =~ ^(ls|rm)\  ]];then
+        eval "$ans"
+      elif [[ $ans =~ ^([0-9]+[sm]?|[0-9]{1,2}:[0-9]{2})$ ]];then
+        # play at a specific minute or MM:SS
+        p $ans
+      elif [[ $ans =~ \.[mM][pP]3$ ]];then
+        # load mp3 ( either file or URL )
+        l $ans
+      elif [[ $ans =~ \.[mM][pP]3\ \+[0-9]+ ]];then
+        set - $ans
+        (
+        offset=$2  media=$1
+        [[ -n ${debug:-} ]] &&  set -x || :
+        offset_mS=$(t2ms $offset)
+        : $offset $media $offset_mS
+        L "$media"
+        p ${offset_mS}mS
+        )
+      else
+        eval "$ans"
+      fi
+
+      getpos
+
+    done
+
+  fi
+
+done

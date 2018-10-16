@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+
+# Synopsis: Filter - STDIN is list of URLs to mp3, output is playlist
+
+# ====================================================================
+# Copyright (c) 2008, 2009, 2010 Tom Rodman <Rodman.T.S@gmail.com>
+# --------------------------------------------------------------------
+
+# -- Software License --
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+# ---
+
+ourname=${0##*[\\/]}
+
+dos2unix|
+perl -lne '
+
+# ---------------------------------------------------------------------- 
+# support ";" and "#" style comments
+# ---------------------------------------------------------------------- 
+
+# Convert pure comment lines to playlist comment lines.
+s{^(\s*)#(.*)}{$1;$2};
+
+# Prepend comment line, if has trailing (right side comment)
+if (m{\s+#(.*)}) {
+  my $comment = $1;
+  chomp $comment;
+
+  # Convert to playlist comment.  TBD does ";" style commenting support right side/trailing conmment??
+  push(@lines,";$comment:");
+
+  # Remove comment from $_.
+  s{\s+#.*}{};
+}
+
+
+# Save simple/valid lines in @lines.
+if (m{^\s*(https?://.*|file:///.*)}){
+  push(@lines,$_);
+  next;
+}
+
+
+
+if (m{^\s*$}) {
+  # Deliberately preserve blank lines for readability.
+  push(@lines,$_);
+  next;
+}
+
+# Save ";" style playlist comment lines
+if (m{^\s*;}){
+  push(@lines,$_);
+  next;
+}
+
+  # Deliberately preserve blank lines for readability.
+print STDERR "'"$ourname"':WARNING:ignoring: $.: $_";
+
+END {
+  printf "[playlist]\n";
+  printf "NumberOfEntries=%d\n\n",scalar @lines;
+
+  $j = 1;
+  for $L (@lines)
+  {
+    if ( $L =~ m{^\s*(https?://.*|file:///.*)}  ) { 
+      printf "File%d=%s\n",$j++,$1;
+      next;
+    }
+    print $L;
+  }
+
+  printf "\nVersion=2\n";
+  printf "[playlist]\n";
+}
+
+'
+
+exit 0
+
+# -------------------------------------------------------------------- 
+# handy example playlist
+# -------------------------------------------------------------------- 
+[playlist]
+NumberOfEntries=2
+;File1=http://yz4.org/audio/Podcasts/latest/ug387-hour1mix.mp3
+;File1=http://yz4.org/audio/Podcasts/2007-12-6/ug387-hour2mix.mp3
+;File2=http://yz4.org/audio/Podcasts/2007-12-7/healthshow1027.mp3
+
+File1=http://clipcast.wpr.org:8080/ramgen/wpr/dun/dun071227e.rm
+File2=http://yz4.org/audio/Podcasts/218-1-20071224-110207tp.mp3
+
+Version=2
+[playlist]
+
